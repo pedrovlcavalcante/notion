@@ -20,9 +20,9 @@ from notion import atualiza_cotacao, cria_cotacao, login_mercus, procura
 
 load_dotenv("credentials.env")
 
+
 class PreNota(Pedido):
     """Subclasse de Pedido responsável pela preparação, cálculo de impostos/fretes
-
     e faturamento do pedido no ERP Omie e sincronização no Notion.
     """
 
@@ -36,9 +36,12 @@ class PreNota(Pedido):
     ]
 
     def __init__(self, numero, link=None):
-        # Inicializa todos os atributos da classe pai (Pedido)
         caminho_novo = Path("pedidos") / f"{numero}.html"
         super().__init__(numero, link, file_path=caminho_novo)
+
+        # Guarda a condição de pagamento original e inicializa a customizada
+        self.condicao_pagamento_original = self.condicao_pagamento
+        self.condicao_pagamento_custom = None
 
         # Atributos específicos do faturamento / Omie
         self.cnpj_cpf = None
@@ -57,13 +60,10 @@ class PreNota(Pedido):
         self.frete_nota = 0.0
         self.peso_bruto = 0.0
         self.codigos_omie_produtos = []
+        self.frete_gratis = False
 
-        # Carrega dados adicionais da página se não capturados pelo pai
+        # Extrai dados adicionais da página
         self._extrai_dados_adicionais_html()
-
-    # -------------------------------------------------------------------------
-    # Métodos de Extração e Selenium
-    # -------------------------------------------------------------------------
 
     @classmethod
     def baixar_html_mercus(cls, numero_pedido, file_path=None):
@@ -81,9 +81,7 @@ class PreNota(Pedido):
 
             try:
                 caixa = WebDriverWait(driver, 10).until(
-                    EC.presence_of_element_located(
-                        (By.XPATH, '//*[@id="id_texto"]')
-                    )
+                    EC.presence_of_element_located((By.XPATH, '//*[@id="id_texto"]'))
                 )
                 caixa.send_keys(numero_pedido, Keys.ENTER)
             except Exception as e:
@@ -96,8 +94,7 @@ class PreNota(Pedido):
                 )
                 pagina.click()
                 WebDriverWait(driver, 10).until(
-                    lambda d: d.execute_script("return document.readyState")
-                    == "complete"
+                    lambda d: d.execute_script("return document.readyState") == "complete"
                 )
 
                 if not file_path:
@@ -113,7 +110,7 @@ class PreNota(Pedido):
                 return False
 
     def _extrai_dados_adicionais_html(self):
-        """Extrai CNPJ/CPF do cliente a partir do HTML salvo se não disponível."""
+        """Extrai CNPJ/CPF do cliente a partir do HTML salvo."""
         if not self.file_path_prenota.exists():
             return
 
@@ -124,66 +121,102 @@ class PreNota(Pedido):
             "#selecionado_autocomplete_id_codigo_cliente > span > div > div:nth-child(1) > div:nth-child(1) > h5 > small:nth-child(3)"
         )
         if elem_cnpj:
-            lista_cnpj = elem_cnpj.get_text(
-                strip=True, separator=" "
-            ).split(" ")
+            lista_cnpj = elem_cnpj.get_text(strip=True, separator=" ").split(" ")
             self.cnpj_cpf = lista_cnpj[1] if len(lista_cnpj) > 1 else lista_cnpj[0]
 
-    # -------------------------------------------------------------------------
-    # Mapeamentos de Códigos (JSONs Locais)
-    # -------------------------------------------------------------------------
-
-    def mapear_codigos_locais(self):
-        """Busca códigos do Cliente, Parcela, Transportadora e Produtos em arquivos JSON."""
+    def mapear_codigos_locais(self, input_callback=None):
+        """Busca códigos do Cliente, Parcela, Transportadora e Produtos."""
         # 1. Cliente
         if self.cnpj_cpf:
-            with open("clientes.json", "rb") as f:
-                clientes = json.load(f)
+            try:
+                with open("clientes.json", "r", encoding="utf-8") as f:
+                    clientes = json.load(f)
+            except Exception:
+                clientes = {}
+
             if self.cnpj_cpf in clientes:
                 self.cod_cliente = clientes[self.cnpj_cpf]["codigo"]
             else:
-                print(f"Cliente {self.cnpj_cpf} não encontrado em clientes.json.")
-                self.cod_cliente = input("Digite o código do cliente no Omie: ")
+                msg = f"No Pedido {self.numero}, o cliente CNPJ/CPF '{self.cnpj_cpf}' não foi encontrado em clientes.json.\nDigite o código do cliente no Omie:"
+                print(f"⚠️ [Pedido {self.numero}] Cliente CNPJ/CPF {self.cnpj_cpf} não cadastrado localmente.")
+                if input_callback:
+                    res = input_callback(f"Código Cliente Omie (Pedido {self.numero})", msg)
+                    self.cod_cliente = int(res.strip()) if res and res.strip().isdigit() else None
+                else:
+                    res = input(f"Pedido {self.numero} - Digite o código do cliente no Omie: ").strip()
+                    self.cod_cliente = int(res) if res.isdigit() else None
 
-        # 2. Consultar CFOP, Estado e Cidade atualizados no Omie
+        # 2. Consultar CFOP no Omie
         if self.cod_cliente:
             self._consultar_cfop_omie()
 
         # 3. Parcela
-        self.cod_parcela = self._buscar_ou_criar_parcela(self.condicao_pagamento)
+        condicao_ativa = self.condicao_pagamento_custom or self.condicao_pagamento
+        self.cod_parcela = self._buscar_ou_criar_parcela(condicao_ativa)
 
         # 4. Transportadora
-        with open("transportadoras.json", "rb") as f:
-            transportadoras = json.load(f)
+        try:
+            with open("transportadoras.json", "r", encoding="utf-8") as f:
+                transportadoras = json.load(f)
+        except Exception:
+            transportadoras = {}
+
         if self.transportadora in transportadoras:
             self.cod_transportadora = transportadoras[self.transportadora]["codigo"]
         else:
             self.cod_transportadora = False
 
         # 5. Mapear Códigos Omie dos Produtos
-        self._mapear_produtos_omie()
+        self._mapear_produtos_omie(input_callback=input_callback)
 
     def _buscar_ou_criar_parcela(self, parcela_nome):
-        if parcela_nome == "Pix":
+        if not parcela_nome or str(parcela_nome).strip() == "":
+            parcela_nome = getattr(self, "condicao_pagamento_original", "")
+
+        if str(parcela_nome).strip().lower() == "pix":
             return "000"
 
-        with open("parcelas.json", "rb") as f:
-            parcelas = json.load(f)
+        try:
+            with open("parcelas.json", "r", encoding="utf-8") as f:
+                parcelas = json.load(f)
+        except Exception:
+            parcelas = {}
 
         if parcela_nome in parcelas:
             return parcelas[parcela_nome]["codigo"]
 
-        print(f"Parcela '{parcela_nome}' não encontrada. Cadastrando na Omie...")
-        return self._incluir_parcela_omie(parcela_nome)
+        print(f"[Pedido {self.numero}] Parcela '{parcela_nome}' não encontrada em parcelas.json. Cadastrando na Omie...")
+        cod_nova = self._incluir_parcela_omie(parcela_nome)
+        if cod_nova:
+            parcelas[parcela_nome] = {"codigo": cod_nova}
+            try:
+                with open("parcelas.json", "w", encoding="utf-8") as f:
+                    json.dump(parcelas, f, indent=4, ensure_ascii=False)
+            except Exception as e:
+                print(f"Erro ao atualizar parcelas.json: {e}")
+            return cod_nova
 
-    def _mapear_produtos_omie(self):
+        orig = getattr(self, "condicao_pagamento_original", None)
+        if orig and orig in parcelas:
+            return parcelas[orig]["codigo"]
+
+        return "000"
+
+    def _mapear_produtos_omie(self, input_callback=None):
         if self.produtos is None or self.produtos.empty:
             return
 
-        with open("substituto.json", "rb") as f:
-            substitutos = json.load(f)
-        with open("produtos.json", "rb") as f:
-            produtos_db = json.load(f)
+        try:
+            with open("substituto.json", "r", encoding="utf-8") as f:
+                substitutos = json.load(f)
+        except Exception:
+            substitutos = {}
+
+        try:
+            with open("produtos.json", "r", encoding="utf-8") as f:
+                produtos_db = json.load(f)
+        except Exception:
+            produtos_db = {}
 
         codigos_mapeados = []
         codigos_faltantes = []
@@ -196,25 +229,31 @@ class PreNota(Pedido):
                 codigos_faltantes.append(codigo)
 
         if codigos_faltantes:
-            print(f"Códigos não encontrados no banco: {codigos_faltantes}")
+            set_faltantes = set(codigos_faltantes)
+            print(f"⚠️ [Pedido {self.numero}] Códigos não encontrados no banco: {list(set_faltantes)}")
             novos_substitutos = {}
-            for cod in codigos_faltantes:
-                sub = input(f"Digite o código substituto para '{cod}': ").strip()
-                novos_substitutos[cod] = sub
-            
-            substitutos.update(novos_substitutos)
-            with open("substituto.json", "w", encoding="utf-8") as f:
-                json.dump(substitutos, f, indent=4)
-            
-            # Recalcula recursivamente após atualizar a tabela de substitutos
-            self._mapear_produtos_omie()
-            return
+            for cod in set_faltantes:
+                msg = f"No Pedido {self.numero}, o produto Mercus '{cod}' não foi encontrado.\nDigite o código substituto do Omie:"
+                if input_callback:
+                    sub = input_callback(f"Código Substituto (Pedido {self.numero})", msg)
+                else:
+                    sub = input(f"Pedido {self.numero} - Digite o código substituto para '{cod}': ").strip()
+
+                if sub and sub.strip():
+                    novos_substitutos[cod] = sub.strip()
+
+            if novos_substitutos:
+                substitutos.update(novos_substitutos)
+                try:
+                    with open("substituto.json", "w", encoding="utf-8") as f:
+                        json.dump(substitutos, f, indent=4, ensure_ascii=False)
+                except Exception as e:
+                    print(f"Erro ao salvar substituto.json: {e}")
+
+                self._mapear_produtos_omie(input_callback=input_callback)
+                return
 
         self.produtos["codigo_omie"] = codigos_mapeados
-
-    # -------------------------------------------------------------------------
-    # Integrações com API Omie
-    # -------------------------------------------------------------------------
 
     def _consultar_cfop_omie(self):
         url = "https://app.omie.com.br/api/v1/geral/clientes/"
@@ -274,7 +313,6 @@ class PreNota(Pedido):
         """Gera o payload e inclui/atualiza a pré-nota de venda na Omie."""
         cod_int = self.codigo_integração if tentativa == 1 else f"pedido{self.numero}t{tentativa}"
         
-        # Prepara a lista de itens
         det = []
         for _, row in self.produtos.iterrows():
             valor_item = max(row["Preço Líq."] * self.pct_faturamento, 0.01)
@@ -335,8 +373,8 @@ class PreNota(Pedido):
             return self.enviar_prenota_omie(tentativa=tentativa + 1)
 
     def _calcular_frete_especial(self):
-        cidade = self.cliente.cidade.upper() if self.cliente.cidade else ""
-        estado = self.cliente.estado
+        cidade = self.cliente.cidade.upper() if getattr(self.cliente, "cidade", None) else ""
+        estado = getattr(self.cliente, "estado", "")
 
         if self.transportadora == "CB EXPRESS":
             return max(0.045 * self.valor_nf, 50.0)
@@ -352,14 +390,13 @@ class PreNota(Pedido):
             elif estado == "PE":
                 return max(0.12 * self.valor_nf, 130.43)
         return 0.0
-    # -------------------------------------------------------------------------
-    # Regras de Negócio e Cálculos de Frete
-    # -------------------------------------------------------------------------
 
-    def calcular_ajustes_faturamento(self, pct_input="", cond_pgmt_input="", mod_frete="9", volumes=1, valor_cotacao=0.0, peso_bruto=0.0):
-        """Aplica percentuais de nota, modalidade de frete e regras específicas de transportadora."""
+    def calcular_ajustes_faturamento(self, pct_input="", cond_pgmt_input="", mod_frete="9", volumes=1, valor_cotacao=0.0, peso_bruto=0.0, frete_gratis=False):
+        """Aplica percentuais de nota, parcelamento, frete e transportadora."""
+        self.frete_gratis = bool(frete_gratis)
+
         # 1. Definição do Percentual
-        if self.cliente.nome in self.GRUPO_ZIGG:
+        if getattr(self.cliente, "nome", "") in self.GRUPO_ZIGG:
             self.pct_faturamento = 0.12
         elif pct_input != "":
             try:
@@ -368,28 +405,39 @@ class PreNota(Pedido):
                 self.pct_faturamento = 0.20
         else:
             try:
-                self.pct_faturamento = float(self.porcentagem) / 100.0 if self.porcentagem else 0.20
+                self.pct_faturamento = float(self.porcentagem) / 100.0 if getattr(self, "porcentagem", None) else 0.20
             except ValueError:
                 self.pct_faturamento = 0.20
-                
-        if cond_pgmt_input != "":
-            self.condicao_pagamento = cond_pgmt_input
+
+        # 2. Atualização Persistente da Condição de Pagamento e Código da Parcela
+        if cond_pgmt_input and cond_pgmt_input.strip() != "":
+            self.condicao_pagamento_custom = cond_pgmt_input.strip()
+            self.condicao_pagamento = self.condicao_pagamento_custom
+        else:
+            if getattr(self, "condicao_pagamento_custom", None):
+                self.condicao_pagamento = self.condicao_pagamento_custom
+            else:
+                self.condicao_pagamento = getattr(self, "condicao_pagamento_original", self.condicao_pagamento)
+
+        self.cod_parcela = self._buscar_ou_criar_parcela(self.condicao_pagamento)
 
         self.valor_nf = self.valor_pedido * self.pct_faturamento
         self.mod_frete = str(mod_frete)
         self.volumes = int(volumes)
         self.peso_bruto = float(peso_bruto)
 
-        # 2. Regras de Frete Especiais por Transportadora
+        # 3. Regras de Frete Especiais por Transportadora
         if self.transportadora in ["CB EXPRESS", "EXPRESS FORTALEZA", "TRANSCEARA"]:
             valor_cotacao = self._calcular_frete_especial()
 
         self.valor_cotacao = float(valor_cotacao)
 
-        # 3. Determinação do Frete na NF
+        # 4. Determinação do Frete na NF (Considera se Frete Grátis está marcado)
         if self.mod_frete in ["9", 9]:
             self.cod_transportadora = False
             self.valor_cotacao = 0.0
+            self.frete_nota = 0.0
+        elif self.frete_gratis:
             self.frete_nota = 0.0
         elif self.pct_faturamento == 1.0:
             self.frete_nota = self.valor_cotacao
@@ -398,10 +446,6 @@ class PreNota(Pedido):
 
         if self.mod_frete == "0" and self.transportadora == "P/ SÃO PAULO":
             self.cod_transportadora = 10075477230
-            
-    # -------------------------------------------------------------------------
-    # Notion e Exibição
-    # -------------------------------------------------------------------------
 
     def sincronizar_notion(self):
         """Procura ou cria a cotação no Notion e atualiza com os valores calculados."""
@@ -419,14 +463,15 @@ class PreNota(Pedido):
                 print(f"Erro ao vincular pedido no Notion: {e}")
                 return False
 
-        if self.ct_braspress == 0.0 and self.transportadora == 'BRASPRESS':
+        if getattr(self, "ct_braspress", 0.0) == 0.0 and self.transportadora == 'BRASPRESS':
             self.ct_braspress = self.valor_cotacao
+
         atualiza_cotacao(
             id=id_cotacao,
             valor_cotacao=self.valor_cotacao,
             pre_nota=True,
             nota_cheia=(self.pct_faturamento == 1.0),
-            ct_braspress=self.ct_braspress
+            ct_braspress=getattr(self, "ct_braspress", 0.0)
         )
         return True
 
@@ -438,8 +483,9 @@ class PreNota(Pedido):
         print("=" * 50)
         print(f"{f'INFORMAÇÕES AJUSTADAS PEDIDO: {self.numero}':^50}")
         print("=" * 50)
-        print(f" {'Cliente:':<18} {self.cliente.nome}")
-        print(f" {'Vendedor:':<18} {self.vendedor}")
+        print(f" {'Cliente:':<18} {getattr(self.cliente, 'nome', 'N/A')}")
+        print(f" {'Cidade/UF:':<18} {getattr(self.cliente, 'cidade', '')} - {getattr(self.cliente, 'estado', '')}")
+        print(f" {'Vendedor:':<18} {self.vendedor} (Equipe: {getattr(self, 'time', '')})")
         print(f" {'Pagamento:':<18} {self.condicao_pagamento}")
         print(f" {'Transportadora:':<18} {self.transportadora}")
         print(f" {'Tabela:':<18} {self.tabela_mercos}")

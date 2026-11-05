@@ -251,10 +251,8 @@ def processar_dados_webhook(dados):
         if mod_frete in ['0', '1']:
             if mod_frete == '0':
                 imprime_nf(file_path)
-                imprime_nf(file_path)
             if (transportadora == 'CORREIOS') or (transportadora.startswith("EXCURSÃO")):
                 print(f"Impressão {transportadora}")
-                imprime_nf(file_path)
                 imprime_nf(file_path)
             print(f"Processo de impresssão do pedido {pedido} - NF: {numero_nf}!")
             

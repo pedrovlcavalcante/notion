@@ -4,16 +4,13 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
-from bs4 import BeautifulSoup
 from datetime import datetime
 import time
-from decimal import Decimal
 import tkinter as tk
 from tkinter import messagebox
-from notion import procura, cria_pedido, cria_bloco, login_mercus, transportadoras, equipe
-from dependencias import selenium_esta_rodando, Pedido, Cliente
+from notion import procura, login_mercus
+from dependencias import selenium_esta_rodando, Pedido
 import logging
-import pandas as pd
 
 tipos_boleto = ['Para 30 dias', 'Para 45 dias']
 # Configura o log para gravar apenas a data e hora no arquivo 'datas.log'
