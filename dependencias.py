@@ -305,7 +305,13 @@ class Pedido():
             self.itens_da_fabrica = False
 
     def cria_pedido_notion(self):
-        pagina = cria_pedido(self.numero, self.itens, self.quantidade, self.boleto, self.transportadora, self.cliente.nome, self.vendedor, self.link, self.data_pedido, self.excursao, self.time, self.valor_pedido, "EM ANÁLISE", self.cliente.id_notion, self.frete_tabelado)
+        if "A Vista" in self.condicao_pagamento:
+            pagamento = "A VISTA"
+        elif "Parcela" in self.condicao_pagamento:
+            pagamento = "CARTÃO"
+        else:
+            pagamento = "BOLETO"
+        pagina = cria_pedido(self.numero, self.itens, self.quantidade, self.boleto, self.transportadora, self.cliente.nome, self.vendedor, self.link, self.data_pedido, self.excursao, self.time, self.valor_pedido, "EM ANÁLISE", self.cliente.id_notion, self.frete_tabelado, pagamento)
         self.page_id = pagina.json()["id"]
         cria_cotacao(self.numero, self.page_id, self.frete_tabelado)
         if self.itens_da_fabrica:

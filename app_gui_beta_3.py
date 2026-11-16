@@ -46,6 +46,9 @@ class SistemaPreNotasApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
+        self._timer_busca = None
+        self.selecionados_locais = set()
+
         self.title("Sistema de Pré-Notas 2.0")
         self.geometry("1150x920")
         self.minsize(1050, 820)
@@ -136,7 +139,7 @@ class SistemaPreNotasApp(ctk.CTk):
         self.search_frame.pack(fill="x", padx=15, pady=2)
 
         self.var_busca = tk.StringVar()
-        self.var_busca.trace_add("write", lambda *args: self._filtrar_lista_locais_em_tempo_real())
+        self.var_busca.trace_add("write", lambda *args: self._agendar_filtro_locais())
         self.entry_numero_pedido = ctk.CTkEntry(
             self.search_frame,
             textvariable=self.var_busca,
@@ -473,8 +476,8 @@ class SistemaPreNotasApp(ctk.CTk):
 
         self._desenhar_checkboxes_locais(self.todos_arquivos_locais)
 
-    def _desenhar_checkboxes_locais(self, lista_tuplas_exibir):
-        """Desenha a lista de checkboxes exibindo o número e a data/hora de download."""
+    def _desenhar_checkboxes_locais(self, lista_tuplas_exibir, limite=50):
+        """Desenha até 'limite' checkboxes para evitar travamento com muitos arquivos."""
         for widget in self.frame_lista_locais.winfo_children():
             widget.destroy()
 
@@ -488,18 +491,44 @@ class SistemaPreNotasApp(ctk.CTk):
             ).pack(pady=10)
             return
 
-        for num, dt_str in lista_tuplas_exibir:
-            var = tk.BooleanVar(value=False)
+        total = len(lista_tuplas_exibir)
+        exibir = lista_tuplas_exibir[:limite]
+
+        if total > limite:
+            ctk.CTkLabel(
+                self.frame_lista_locais,
+                text=f"Mostrando {limite} de {total} pedidos (digite para filtrar)...",
+                text_color="#9aa0a6",
+                font=ctk.CTkFont(size=10, slant="italic"),
+            ).pack(anchor="w", padx=5, pady=(0, 4))
+
+        for num, dt_str in exibir:
+            var = tk.BooleanVar(value=(num in self.selecionados_locais))
             chk = ctk.CTkCheckBox(
                 self.frame_lista_locais,
                 text=f"Pedido {num}  ({dt_str})",
                 variable=var,
                 font=ctk.CTkFont(size=11),
+                command=lambda n=num, v=var: self._toggle_selecao_local(n, v),
             )
             chk.pack(anchor="w", padx=5, pady=2)
             self.dict_checkboxes_locais[num] = var
 
+    def _agendar_filtro_locais(self):
+        """Aguarda 250ms após a última tecla digitada antes de filtrar a lista."""
+        if self._timer_busca is not None:
+            self.after_cancel(self._timer_busca)
+        self._timer_busca = self.after(250, self._filtrar_lista_locais_em_tempo_real)
+
+    def _toggle_selecao_local(self, num, var):
+        """Mantém o registro persistente dos pedidos marcados mesmo ao filtrar."""
+        if var.get():
+            self.selecionados_locais.add(num)
+        else:
+            self.selecionados_locais.discard(num)
+
     def _filtrar_lista_locais_em_tempo_real(self):
+        self._timer_busca = None
         texto = self.var_busca.get().strip().lower()
         if not texto:
             self._desenhar_checkboxes_locais(self.todos_arquivos_locais)
@@ -516,19 +545,17 @@ class SistemaPreNotasApp(ctk.CTk):
         self._desenhar_checkboxes_locais(filtrados)
 
     def _marcar_todos_locais(self):
-        for var in self.dict_checkboxes_locais.values():
+        for num, var in self.dict_checkboxes_locais.items():
             var.set(True)
+            self.selecionados_locais.add(num)
 
     def _desmarcar_todos_locais(self):
         for var in self.dict_checkboxes_locais.values():
             var.set(False)
+        self.selecionados_locais.clear()
 
     def _carregar_pedidos_selecionados_async(self):
-        selecionados = [
-            num
-            for num, var in self.dict_checkboxes_locais.items()
-            if var.get()
-        ]
+        selecionados = list(self.selecionados_locais)
 
         if not selecionados:
             self._log("⚠️ Marque ao menos um pedido na lista para carregar.")
@@ -631,6 +658,7 @@ class SistemaPreNotasApp(ctk.CTk):
 
     def _marcar_especificos(self, numeros):
         for num in numeros:
+            self.selecionados_locais.add(num)
             if num in self.dict_checkboxes_locais:
                 self.dict_checkboxes_locais[num].set(True)
 

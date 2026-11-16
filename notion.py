@@ -203,7 +203,7 @@ def procura(pedido, titulo="Nome", source=data_source_id):
 
     return pesquisa
 
-def cria_pedido(pedido, itens, quantidade, boleto, transportadora, cliente, vendedor, link_mercos, data_pedido, nome_excursao, equipe, valor, progresso, id_cliente, frete_tabelado, source=data_source_id):
+def cria_pedido(pedido, itens, quantidade, boleto, transportadora, cliente, vendedor, link_mercos, data_pedido, nome_excursao, equipe, valor, progresso, id_cliente, frete_tabelado, pagamento, source=data_source_id):
     url = 'https://api.notion.com/v1/pages'
     headers = {
         "Notion-Version": "2026-03-11",
@@ -250,6 +250,12 @@ def cria_pedido(pedido, itens, quantidade, boleto, transportadora, cliente, vend
                 "type":"select",
                 "select":{
                     "name":transportadora
+                }
+            },
+            "PAGAMENTO":{
+                "type":"select",
+                "select":{
+                    "name":pagamento
                 }
             },
             "CLIENTE":{
@@ -467,6 +473,26 @@ def atualiza_clientes_notion(id, codigo_omie):
         print(atualizados.json())
     return atualizados
 
+def atualiza_condicao_pagamento(id, condicao, num_pedido):
+    url = f"https://api.notion.com/v1/pages/{id}"
+
+    payload = {
+        "properties":{
+            "CONDIÇÃO DE PAGAMENTO":{"rich_text":[{"text":{"content":condicao}}]}
+        }
+    }
+
+    headers = {
+                "Notion-Version": "2026-03-11",
+                "Authorization": f"Bearer {token}",
+            }
+    atualizados = requests.patch(url, headers=headers, json=payload)
+    if atualizados.status_code == 200:
+        print(f"Pedido {num_pedido} atualizado com sucesso")
+    else:
+        print(f"Não foi possível atualizar o Pedido {num_pedido}")
+        print(atualizados.json())
+    return atualizados
 
 def seleciona_pedidos(data_atual, data_futura, source=data_source_id, pagina=None):
     url = f"https://api.notion.com/v1/data_sources/{source}/query"
@@ -555,7 +581,7 @@ def atualiza_cotacao(id, valor_cotacao=0, pre_nota=False, nota_cheia=False, ct_b
 
 def atualiza_dados_faturamento(id, dados_atualizados, volumes):
     url = f"https://api.notion.com/v1/pages/{id}"
-    qtd_itens, qtd_total, valor_pedido, link_mercos, vendedor, time, transportadora, excursao, cot_braspress = dados_atualizados
+    qtd_itens, qtd_total, valor_pedido, link_mercos, vendedor, time, transportadora, excursao, cot_braspress, pagamento, pagamento_mercos = dados_atualizados
     if ":" in transportadora:
         transportadora = transportadora.split(":")[0]
     payload = {
@@ -597,9 +623,16 @@ def atualiza_dados_faturamento(id, dados_atualizados, volumes):
             "TRANSPORTADORA":{
                 "select":{"name":transportadora}
             },
+            "PAGAMENTO":{
+                "select":{"name":pagamento}
+            },
             "EXCURSÃO":{
                 "type":"rich_text",
                 "rich_text":[{"text":{"content":excursao}}]
+            },
+            "CONDIÇÃO DE PAGAMENTO":{
+                "type":"rich_text",
+                "rich_text":[{"text":{"content":pagamento_mercos}}]
             }
         }
     }

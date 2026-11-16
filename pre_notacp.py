@@ -169,7 +169,7 @@ class PreNota(Pedido):
         # 5. Mapear Códigos Omie dos Produtos
         self._mapear_produtos_omie(input_callback=input_callback)
 
-    def _buscar_ou_criar_parcela(self, parcela_nome):
+    def _buscar_ou_criar_parcela(self, parcela_nome, criar_na_omie=True):
         if not parcela_nome or str(parcela_nome).strip() == "":
             parcela_nome = getattr(self, "condicao_pagamento_original", "")
 
@@ -184,6 +184,10 @@ class PreNota(Pedido):
 
         if parcela_nome in parcelas:
             return parcelas[parcela_nome]["codigo"]
+
+        # Durante a digitação na GUI, não faz chamadas à API da Omie
+        if not criar_na_omie:
+            return None
 
         print(f"[Pedido {self.numero}] Parcela '{parcela_nome}' não encontrada em parcelas.json. Cadastrando na Omie...")
         cod_nova = self._incluir_parcela_omie(parcela_nome)
@@ -311,6 +315,11 @@ class PreNota(Pedido):
 
     def enviar_prenota_omie(self, tentativa=1):
         """Gera o payload e inclui/atualiza a pré-nota de venda na Omie."""
+        # Resolve ou cadastra a parcela definitiva na Omie apenas no momento do envio
+        self.cod_parcela = self._buscar_ou_criar_parcela(
+            self.condicao_pagamento, criar_na_omie=True
+        )
+
         cod_int = self.codigo_integração if tentativa == 1 else f"pedido{self.numero}t{tentativa}"
         
         det = []
@@ -410,16 +419,17 @@ class PreNota(Pedido):
                 self.pct_faturamento = 0.20
 
         # 2. Atualização Persistente da Condição de Pagamento e Código da Parcela
+        # 2. Atualização da Condição de Pagamento (consulta apenas local em tempo real)
         if cond_pgmt_input and cond_pgmt_input.strip() != "":
             self.condicao_pagamento_custom = cond_pgmt_input.strip()
             self.condicao_pagamento = self.condicao_pagamento_custom
         else:
-            if getattr(self, "condicao_pagamento_custom", None):
-                self.condicao_pagamento = self.condicao_pagamento_custom
-            else:
-                self.condicao_pagamento = getattr(self, "condicao_pagamento_original", self.condicao_pagamento)
+            self.condicao_pagamento_custom = None
+            self.condicao_pagamento = getattr(self, "condicao_pagamento_original", self.condicao_pagamento)
 
-        self.cod_parcela = self._buscar_ou_criar_parcela(self.condicao_pagamento)
+        self.cod_parcela = self._buscar_ou_criar_parcela(
+            self.condicao_pagamento, criar_na_omie=False
+        )
 
         self.valor_nf = self.valor_pedido * self.pct_faturamento
         self.mod_frete = str(mod_frete)

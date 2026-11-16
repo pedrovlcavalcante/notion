@@ -228,7 +228,12 @@ dados_modelagem
 pedidos
 download_dados_modelagem.py
 teste.py
+download_pedidos_atualizar_cond_pagamento.py
+atualizador_pedidos_notion.py
 
 # Outros
 cookies.pkl
 *.csv
+*.txt
+para_atualizar/
+para_atualizar_jan/

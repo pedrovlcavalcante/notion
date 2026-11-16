@@ -24,6 +24,14 @@ def dados_atualizados_pedido(driver):
     valor_pedido = driver.find_element(By.CLASS_NAME, 'rodape-valor-total').text
     transportadora = driver.find_element(By.XPATH, '//*[@id="informacoes_complementares"]/div/div/div[3]/div[2]/div/div[2]').text
     link_mercos = driver.current_url
+    pagamento_mercos = driver.find_element(By.XPATH, '//*[@id="informacoes_complementares"]/div/div/div[2]/div[1]/div/div[2]').text
+    if "A Vista" in pagamento_mercos:
+        pagamento = "A VISTA"
+    elif "Parcela" in pagamento_mercos:
+        pagamento = "CARTÃO"
+    else:
+        pagamento = "BOLETO"
+
     vendedor = driver.find_element(By.XPATH, '//*[@id="informacoes_complementares"]/div/div/div[1]/div[4]/div/div[2]').text
     try:
         cot_braspress = float(driver.find_element(By.XPATH, '//*[@id="informacoes_complementares"]/div/div/div[2]/div[3]/div/div[2]').text.replace('.','').replace(',','.'))
@@ -38,7 +46,7 @@ def dados_atualizados_pedido(driver):
         excursao = transportadora
         t = transportadora.split(":")[0]
         transportadora = t
-    return (qtd_itens, qtd_total, valor_ajustado, link_mercos, vendedor, time, transportadora, excursao, cot_braspress)
+    return (qtd_itens, qtd_total, valor_ajustado, link_mercos, vendedor, time, transportadora, excursao, cot_braspress, pagamento, pagamento_mercos)
 
 def download_danfe(danfe_url, numero_nf, pedido):
     url = danfe_url
@@ -249,11 +257,7 @@ def processar_dados_webhook(dados):
         print("Pedido: ", pedido, " - NF: ", numero_nf)
         
         if mod_frete in ['0', '1']:
-            if mod_frete == '0':
-                imprime_nf(file_path)
-            if (transportadora == 'CORREIOS') or (transportadora.startswith("EXCURSÃO")):
-                print(f"Impressão {transportadora}")
-                imprime_nf(file_path)
+            imprime_nf(file_path)
             print(f"Processo de impresssão do pedido {pedido} - NF: {numero_nf}!")
             
         # O upload via Selenium que consome tempo roda isolado aqui
