@@ -20,7 +20,7 @@ credenciais = f"{usuario}:{senha}"
 credenciais_bytes = credenciais.encode("utf-8")
 base64_bytes = base64.b64encode(credenciais_bytes)
 base64_string = base64_bytes.decode("utf-8")
-
+print(base64_string)
 def formatar_cnpj(cnpj):
     # Converte para string e garante que tenha 14 dígitos preenchendo com zeros à esquerda
     cnpj_limpo = str(cnpj).strip().zfill(14)

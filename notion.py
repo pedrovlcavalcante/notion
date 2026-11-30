@@ -1,5 +1,6 @@
 import os
 import requests
+import base64
 
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
@@ -16,8 +17,49 @@ clientes = os.getenv('CLIENTES')
 token = os.getenv('TOKEN')
 mercos_user = os.getenv('MERCUS_USER')
 mercos_password = os.getenv('MERCUS_PASSWORD')
+cnpj_remetente = os.getenv('CNPJ_REMETENTE')
+usuario = os.getenv("BRASPRESS_USUARIO")
+senha = os.getenv("BRASPRESS_SENHA")
 
-nomes = {}
+estados_brasil = {
+    "Acre": "AC",
+    "Alagoas": "AL",
+    "Amapá": "AP",
+    "Amazonas": "AM",
+    "Bahia": "BA",
+    "Ceará": "CE",
+    "Distrito Federal": "DF",
+    "Espírito Santo": "ES",
+    "Goiás": "GO",
+    "Maranhão": "MA",
+    "Mato Grosso": "MT",
+    "Mato Grosso do Sul": "MS",
+    "Minas Gerais": "MG",
+    "Pará": "PA",
+    "Paraíba": "PB",
+    "Paraná": "PR",
+    "Pernambuco": "PE",
+    "Piauí": "PI",
+    "Rio de Janeiro": "RJ",
+    "Rio Grande do Norte": "RN",
+    "Rio Grande do Sul": "RS",
+    "Rondônia": "RO",
+    "Roraima": "RR",
+    "Santa Catarina": "SC",
+    "São Paulo": "SP",
+    "Sergipe": "SE",
+    "Tocantins": "TO"
+}
+
+def date_parser(data):
+    
+    try:
+        data_cortada = data.split(" ")[0]
+        data_isoformatada = datetime.strptime(data_cortada, "%d/%m/%Y").date().isoformat()
+    except Exception as e:
+        data_isoformatada = None
+        # print(f"erro na formatação da data {e}")
+    return data_isoformatada
 
 def consulta_volatil(tipo, source):
     pass
@@ -118,7 +160,9 @@ def propriedade_cliente(page_id, property_id):
         print(propriedades.json())
     return propriedades
     
-def cadastra_cliente(cnpj, fantasia, source=clientes):
+def cadastra_cliente(cnpj, fantasia, razao, cep, estado, cidade, source=clientes):
+    uf = estados_brasil.get(estado)
+
     url = 'https://api.notion.com/v1/pages'
     headers = {
         "Notion-Version": "2026-03-11",
@@ -140,9 +184,35 @@ def cadastra_cliente(cnpj, fantasia, source=clientes):
                 "rich_text":[{
                     "text":{"content":fantasia}
                 }]
+            },
+            "RAZAO SOCIAL":{
+                "type":"rich_text",
+                "rich_text":[{
+                    "text":{"content":razao}
+                }]
+            },
+            "CEP":{
+                "type":"rich_text",
+                "rich_text":[{
+                    "text":{"content":cep}
+                }]
+            },
+            "ESTADO":{
+                "type":"rich_text",
+                "rich_text":[{
+                    "text":{"content":uf}
+                }]
+            },
+            "CIDADE":{
+                "type":"rich_text",
+                "rich_text":[{
+                    "text":{"content":cidade}
+                }]
             }
         }
     }
+    if not cep:
+        payload["properties"].pop("CEP")
     novo_cliente = requests.post(url, headers=headers, json=payload)
     return novo_cliente
 
@@ -674,6 +744,151 @@ def id_pedido_notion(pedido, source=data_source_id):
     except:
         transportadora = "SEM FRETE"
     return (id_pedido, transportadora)
+
+def atualiza_rastreio(id, previsao_entrega, data_ocorrencia, ocorrencia, data_entrega, status):
+    url = f"https://api.notion.com/v1/pages/{id}"
+    if status == "FINALIZADO":
+        entregue = True
+    else:
+        entregue = False
+    payload = {
+        "properties":{
+            "PREVISAO ENTREGA":{
+                "date":{
+                    "start":previsao_entrega
+                }
+            },
+            "DATA OCORRENCIA":{
+                "date":{
+                    "start":data_ocorrencia
+                }
+            },
+            "OCORRENCIA":{
+                "rich_text":[{
+                    "text":{"content":ocorrencia}
+                }]
+            },
+            "DATA ENTREGA":{
+                "date":{
+                    "start":data_entrega
+                }
+            },
+            "STATUS":{
+                "rich_text":[{
+                    "text":{"content":status}
+                }]
+            },
+            "ENTREGUE":{
+                "checkbox":entregue
+            }
+        }
+    }
+
+    if previsao_entrega == None:
+        payload['properties'].pop("PREVISAO ENTREGA")
+    if data_ocorrencia == None:
+        payload['properties'].pop("DATA OCORRENCIA")
+    if ocorrencia == None:
+        payload['properties'].pop("OCORRENCIA")
+    if data_entrega == None:
+        payload['properties'].pop("DATA ENTREGA")
+    if status == None:
+        payload['properties'].pop("STATUS")
+    headers = {
+                "Notion-Version": "2026-03-11",
+                "Authorization": f"Bearer {token}",
+            }
+    atualizados = requests.patch(url, headers=headers, json=payload)
+    return atualizados
+
+def braspress_em_viagem(start=False, source=data_source_id):
+    url = f'https://api.notion.com/v1/data_sources/{source}/query'
+
+    headers = {
+        "Notion-Version": "2026-03-11",
+        "Authorization": f"Bearer {token}",
+    }
+
+    payload = {
+        "filter":{
+            "and":[{"or":[
+                
+                {
+                    "select": { "equals": "BRASPRESS" },
+                    "property": "TRANSPORTADORA"
+                },
+                {
+                    "select": { "equals": "AEROPRESS" },
+                    "property": "TRANSPORTADORA"
+                },
+            ]},
+                {
+                    "checkbox": { "equals": False },
+                    "property": "ENTREGUE"
+                },
+                {
+                    "date": { "on_or_after": date_parser("01/11/2026") },
+                    "property": "DATA DE COLETA"
+                },
+                {
+                    "rich_text": { "is_not_empty":True },
+                    "property": "NF"
+                }
+            ]
+        },
+    
+        "start_cursor":start
+    }
+    if not start:
+        payload.pop('start_cursor')
+    pesquisa = requests.post(url, headers=headers, json=payload)
+    return pesquisa
+
+def rastreamento(nf, id_pagina, cnpj_remetente=cnpj_remetente):
+    # Junta os valores no formato 'usuario:senha'
+    credenciais = f"{usuario}:{senha}"
+
+    # Codifica para Base64 (requer transformar a string em bytes primeiro)
+    credenciais_bytes = credenciais.encode("utf-8")
+    base64_bytes = base64.b64encode(credenciais_bytes)
+    base64_string = base64_bytes.decode("utf-8")
+
+    headers = {
+        "Authorization": f"Basic {base64_string}",
+        "Content-Type": "application/json",
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/50.0.2661.102 Safari/537.36'
+    }
+
+    nota_fiscal = nf.removeprefix("000")
+
+    print(nota_fiscal)
+
+    url_tracking = f"https://api.braspress.com/v1/tracking/{cnpj_remetente}/{nota_fiscal}/json"
+    
+    r = requests.get(url_tracking, headers=headers)
+    try:
+        conhecimentos = r.json()['conhecimentos'][0]
+        previsao_entrega = date_parser(conhecimentos['previsaoEntrega'])
+        data_entrega = date_parser(conhecimentos['dataEntrega'])
+        status = conhecimentos['status']
+        ultima_ocorrencia = conhecimentos['ultimaOcorrencia']
+        data_ocorrencia = date_parser(conhecimentos['dataOcorrencia'])
+        print("Previsao de entrega: ", previsao_entrega)
+        print("Data entrega: ", data_entrega)
+        print("Status: ", status)
+        print("Ultima Ocorrencia: ", ultima_ocorrencia)
+        print("Data Ocorrencia: ", data_ocorrencia)
+    except IndexError:
+        print("Nota fiscal não encontrada")
+        return 
+    try:
+        print("Atualizando Rastreio...")
+        rastreio = atualiza_rastreio(id_pagina, previsao_entrega, data_ocorrencia, ultima_ocorrencia, data_entrega, status)
+        if rastreio.status_code == "200":
+            print("Rastreio atualziado com sucesso")
+    except:
+        print("Deu errado o rastreio")
+        print(rastreio.json())
 
 if __name__=="__main__":
     # rodar_atualização()

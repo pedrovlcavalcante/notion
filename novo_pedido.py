@@ -8,12 +8,14 @@ from datetime import datetime
 import time
 import tkinter as tk
 from tkinter import messagebox
-from notion import procura, login_mercus
+from notion import procura, login_mercus, busca_cliente, cadastra_cliente
 from dependencias import selenium_esta_rodando, Pedido
+from bs4 import BeautifulSoup
 import logging
 
 tipos_boleto = ['Para 30 dias', 'Para 45 dias']
 # Configura o log para gravar apenas a data e hora no arquivo 'datas.log'
+
 def log():
     logging.basicConfig(
         filename='datas.log', 
@@ -33,7 +35,7 @@ def verifica_dia():
     diferenca = hoje - ultima_data
     return diferenca
 
-def busca_pedidos(driver):
+def busca_pedidos(driver:webdriver.Chrome):
     WebDriverWait(driver, 30).until(
     EC.presence_of_element_located((By.ID, 'componente-de-tabela-2'))
 )
@@ -69,12 +71,30 @@ def busca_pedidos(driver):
             file_path = f"novos_pedidos\\{numero_pedido_mercos}.html"
             with open(file_path, "w", encoding="utf-8") as file:
                 file.write(html)
+            cnpj = driver.find_element(By.XPATH, '//*[@id="selecionado_autocomplete_id_codigo_cliente"]/span/div/div[1]/div[1]/h5/small[2]').text.split()[1]
+            # print(cnpj)
+            existe = busca_cliente(cnpj)
+
+            if len(existe['results']) == 0:
+                print("Cliente não cadastrado, efetuando cadastro...")
+                fantasia = driver.find_element(By.XPATH, '//*[@id="selecionado_autocomplete_id_codigo_cliente"]/span/div/div[1]/div[1]/h5/a').text.strip()
+                razao = driver.find_element(By.XPATH, '//*[@id="selecionado_autocomplete_id_codigo_cliente"]/span/div/div[1]/div[1]/h5/small[1]').text.strip().split("-")[1].strip()
+                cidade_estado = driver.find_element(By.XPATH, '//*[@id="selecionado_autocomplete_id_codigo_cliente"]/span/div/div[3]/div/span').text.strip().split(",")
+                cidade = cidade_estado[0]
+                estado = cidade_estado[1].strip()
+                print(cnpj)
+                print(fantasia)
+                print(razao)
+                print(cidade)
+                cadastro = cadastra_cliente(cnpj, fantasia, razao, "00000-000", estado, cidade)
 
             pedido = Pedido(numero_pedido_mercos, link_mercos)
             pedido.extrai_produtos()
             pedido.calcula_frete_tabelado()
             pedido.itens_fabrica()
             pedido.cria_pedido_notion()
+
+
 
             print(f"Pedido {pedido.numero} | Quantidade de itens: {pedido.itens} | Quantidade Total: {pedido.quantidade} | Valor: {pedido.valor_pedido} | Pagamento: {pedido.condicao_pagamento} | Cliente: {pedido.cliente.nome} | Vendedor: {pedido.vendedor} | Data: {pedido.data_pedido}" )
             print(pedido.link)
@@ -121,7 +141,7 @@ driver.get(url)
 log()
 
 nao_faturados = busca_pedidos(driver)
-driver.close()
+driver.quit()
 
 root = tk.Tk()
 root.withdraw()

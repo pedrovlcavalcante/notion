@@ -5,40 +5,9 @@ import base64
 import pandas as pd
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from notion import busca_cliente, cria_pedido, cria_cotacao, cria_bloco, equipe
+from notion import busca_cliente, cria_pedido, cria_cotacao, cria_bloco, equipe, cadastra_cliente, estados_brasil
 from datetime import datetime
 from pathlib import Path
-
-
-estados_brasil = {
-    "Acre": "AC",
-    "Alagoas": "AL",
-    "Amapá": "AP",
-    "Amazonas": "AM",
-    "Bahia": "BA",
-    "Ceará": "CE",
-    "Distrito Federal": "DF",
-    "Espírito Santo": "ES",
-    "Goiás": "GO",
-    "Maranhão": "MA",
-    "Mato Grosso": "MT",
-    "Mato Grosso do Sul": "MS",
-    "Minas Gerais": "MG",
-    "Pará": "PA",
-    "Paraíba": "PB",
-    "Paraná": "PR",
-    "Pernambuco": "PE",
-    "Piauí": "PI",
-    "Rio de Janeiro": "RJ",
-    "Rio Grande do Norte": "RN",
-    "Rio Grande do Sul": "RS",
-    "Rondônia": "RO",
-    "Roraima": "RR",
-    "Santa Catarina": "SC",
-    "São Paulo": "SP",
-    "Sergipe": "SE",
-    "Tocantins": "TO"
-}
 
 regras_preco = {
     "CE": {
@@ -88,7 +57,9 @@ class Cliente():
         self.file_path = file_path if file_path else f"novos_pedidos\\{self.numero_pedido_mercos}.html"
         self.fiscal = self.extrai_cnpj()
         notion = busca_cliente(self.fiscal)
+
         busca = notion['results'][0]
+
         self.codigo_integracao_cliente = busca['properties']['CODIGO OMIE']['number']
         self.cep = busca['properties']['CEP']['rich_text'][0]['text']['content']
         self.nome = busca['properties']['NOME FANTASIA']['rich_text'][0]['text']['content']
@@ -311,7 +282,7 @@ class Pedido():
             pagamento = "CARTÃO"
         else:
             pagamento = "BOLETO"
-        pagina = cria_pedido(self.numero, self.itens, self.quantidade, self.boleto, self.transportadora, self.cliente.nome, self.vendedor, self.link, self.data_pedido, self.excursao, self.time, self.valor_pedido, "EM ANÁLISE", self.cliente.id_notion, self.frete_tabelado, pagamento)
+        pagina = cria_pedido(self.numero, self.itens, self.quantidade, self.boleto, self.transportadora, self.cliente.nome, self.vendedor, self.link, self.data_pedido, self.excursao, self.time, self.valor_pedido, "IMPRIMIR", self.cliente.id_notion, self.frete_tabelado, pagamento)
         self.page_id = pagina.json()["id"]
         cria_cotacao(self.numero, self.page_id, self.frete_tabelado)
         if self.itens_da_fabrica:

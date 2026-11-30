@@ -4,7 +4,10 @@ import requests
 import os
 import time
 import queue
+import subprocess
+import traceback
 from decimal import Decimal
+
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -12,11 +15,37 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from notion import login_mercus, seta_nf, id_pedido_notion, atualiza_dados_faturamento, equipe
+from notion import login_mercus, seta_nf, id_pedido_notion, atualiza_dados_faturamento, equipe, atualiza_rastreio, date_parser, cnpj_remetente, usuario, senha
 from dependencias import selenium_esta_rodando
 
 fila_tarefas = queue.Queue()
+fila_braspress = queue.Queue()
 
+def enviar_mensagem(ip, usuario, senha, mensagem):
+    comando = [
+        "psexec",
+        f"\\\\{ip}",
+        "-accepteula",  # Evita travar pedindo aceitação de licença
+        "-u", usuario,
+        "-p", senha,
+        "-s",
+        "msg",
+        "*",
+        mensagem
+    ]
+    
+    # Executa o comando ocultando a janela preta extra
+    resultado = subprocess.run(
+        comando,
+        capture_output=True,
+        text=True,
+        creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    
+    if resultado.returncode == 0:
+        print(f"[OK] Mensagem enviada para {ip}")
+    else:
+        print(f"[ERRO] Falha ao enviar para {ip}: {resultado.stderr}")
 
 def dados_atualizados_pedido(driver):
     qtd_itens = driver.find_element(By.XPATH, '//*[@id="rodape_itens_pedido_js"]/div[1]/div[1]/div[2]/strong').text.replace('.','')
@@ -123,6 +152,7 @@ def upload_danfe(dados):
     # Add the experimental "detach" option
     chrome_options.add_experimental_option("detach", True)
     chrome_options.add_argument("--headless=new")
+    # chrome_options.add_argument("--window-size=1920,1080")
     with webdriver.Chrome(options=chrome_options) as driver:
     
         driver.get("https://app.mercos.com/384882/pedidos/")
@@ -148,7 +178,6 @@ def upload_danfe(dados):
         except Exception as e:
             print(f"Pagina do pedido não pode ser clicada", e)
 
-
         # 1. Caminho absoluto do arquivo
         file_path = os.path.abspath(file)
         try:
@@ -156,6 +185,8 @@ def upload_danfe(dados):
                 EC.element_to_be_clickable((By.XPATH, '//*[@id="outras_opcoes"]/a'))
             )
             driver.execute_script("arguments[0].scrollIntoView(true);", btn_drop)
+            # time.sleep(0.5)
+            # driver.execute_script("arguments[0].click();", btn_drop)
             btn_drop.click()
             print("Botão drop localizado e clicado")
         except Exception as e:
@@ -166,7 +197,8 @@ def upload_danfe(dados):
                 EC.element_to_be_clickable((By.ID, "btn_anexar"))
             )
             btn_anexar.click()
-            print("Botão anexar localixado e clicado")
+            # driver.execute_script("arguments[0].click();", btn_anexar)
+            print("Botão anexar localizado e clicado")
         except Exception as e:
             print("Botão anexar nao localizado ou não clicado", e)
 
@@ -202,9 +234,48 @@ def upload_danfe(dados):
             print("Dados atualizados do pedido capturadas", dados_atualizados)
             id_pedido = id_pedido_notion(pedido)[0]
             atualiza_dados_faturamento(id_pedido, dados_atualizados, volumes)
-            driver.quit()
+            # driver.quit()
         except Exception as e:
             print("Erro na atualização dos dados do pedido ", e)
+        
+        try:
+            print("Faturando pedido na mercos")
+            btn_faturar = '//*[@id="btn-faturar-pedido"]'
+            faturar = WebDriverWait(driver, 10).until(EC.element_to_be_clickable((By.XPATH, btn_faturar)))
+
+            # faturar.click()
+            driver.execute_script("arguments[0].click();", faturar)
+
+            campo_nf = 'id_nota_fiscal'
+            nf = WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, campo_nf)))
+            nf.send_keys(numero_nf)
+
+            # Verifica se o pedido possui tabela/campo de comissão no modal
+            # (Use o inspetor do navegador para confirmar o ID ou seletor exato do input de comissão)
+            campos_comissao = driver.find_elements(By.XPATH, '//*[@id="id_parcela_formset-0-valor_parcela_comissao"]')
+            
+            if campos_comissao and campos_comissao[0].is_displayed():
+                print("Pedido com comissão detectado. Aguardando cálculo...")
+                WebDriverWait(driver, 10).until(
+                    lambda d: campos_comissao[0].get_attribute("value") not in ["", None]
+                )
+                time.sleep(0.5) # Pequena margem de segurança para o JS finalizar
+
+            # Clica explicitamente no botão roxo "Faturar" em vez de usar Keys.ENTER
+            btn_confirmar_faturamento = WebDriverWait(driver, 25).until(
+                EC.element_to_be_clickable((By.XPATH, '//*[@id="btn-confirmar-faturamento"]'))
+            )
+            btn_confirmar_faturamento.click()
+
+            # Aguarda o modal fechar para garantir que salvou
+            WebDriverWait(driver, 10).until(EC.invisibility_of_element_located((By.ID, "myModalLabel")))
+            print(f"Pedido {pedido} faturado com sucesso!")
+            
+        except Exception:
+            print(f"Não foi possível faturar o Pedido {pedido} no Mercos: ")
+            traceback.print_exc()
+        finally:
+            driver.quit()
 
 def imprime_nf(file):
     os.startfile(file, "print")
@@ -222,6 +293,7 @@ def trabalhador_fila(fila_tarefas=fila_tarefas):
                     time.sleep(0.2)
                     print(f"\rAguardando vez para acessar a pagina{pontos:<3}", end="", flush=True)
             upload_danfe(dados)
+
         except Exception as e:
             print(f"Erro ao processar dados: {e}")
         

@@ -104,10 +104,13 @@ class PreNota(Pedido):
                 with open(file_path, "w", encoding="utf-8") as file:
                     file.write(driver.page_source)
                 print(f"Pedido {numero_pedido} baixado com sucesso.")
+                
                 return True
             except Exception as e:
                 print(f"Erro ao salvar HTML do pedido {numero_pedido}: {e}")
                 return False
+            finally:
+                driver.quit()
 
     def _extrai_dados_adicionais_html(self):
         """Extrai CNPJ/CPF do cliente a partir do HTML salvo."""
