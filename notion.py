@@ -20,6 +20,7 @@ mercos_password = os.getenv('MERCUS_PASSWORD')
 cnpj_remetente = os.getenv('CNPJ_REMETENTE')
 usuario = os.getenv("BRASPRESS_USUARIO")
 senha = os.getenv("BRASPRESS_SENHA")
+ssw_psswd = os.getenv("SSW_PASSWD")
 
 estados_brasil = {
     "Acre": "AC",
@@ -889,6 +890,147 @@ def rastreamento(nf, id_pagina, cnpj_remetente=cnpj_remetente):
     except:
         print("Deu errado o rastreio")
         print(rastreio.json())
+
+def ssw(start=False, source=data_source_id):
+    url = f'https://api.notion.com/v1/data_sources/{source}/query'
+    data_3_semanas = (datetime.now() - timedelta(weeks=3)).strftime("%d/%m/%Y")
+    headers = {
+        "Notion-Version": "2026-03-11",
+        "Authorization": f"Bearer {token}",
+    }
+
+    payload = {
+        "filter":{
+            "and":[{"or":[
+                
+                {
+                    "select": { "equals": "EXPRESS FORTALEZA" },
+                    "property": "TRANSPORTADORA"
+                },
+                {
+                    "select": { "equals": "P/ SÃO PAULO" },
+                    "property": "TRANSPORTADORA"
+                },
+                {
+                    "select": { "equals": "TODO BRASIL" },
+                    "property": "TRANSPORTADORA"
+                },
+                {
+                    "select": { "equals": "REDESPACHO DE SP" },
+                    "property": "TRANSPORTADORA"
+                },
+                {
+                    "select": { "equals": "RODONOVA /SÃO PAULO" },
+                    "property": "TRANSPORTADORA"
+                },
+                {
+                    "select": { "equals": "CB EXPRESS" },
+                    "property": "TRANSPORTADORA"
+                },
+            ]},
+                {
+                    "date": { "on_or_after": date_parser(data_3_semanas) },
+                    "property": "DATA DE COLETA"
+                },
+                {
+                    "rich_text": { "is_not_empty":True },
+                    "property": "NF"
+                },
+                {
+                    "url": { "is_empty":True },
+                    "property": "COMPROVANTE ENTREGA"
+                }
+            ]
+        },
+    
+        "start_cursor":start
+    }
+    if not start:
+        payload.pop('start_cursor')
+    pesquisa = requests.post(url, headers=headers, json=payload)
+    return pesquisa
+
+def consulta_completa(function, braspress=True):
+    has_more = True
+    next_cursor = False
+    pares = []
+    while has_more:
+        consulta = function(start=next_cursor)
+        resultados = consulta.json()['results']
+        print(f"Numero de resultados = {len(resultados)}")
+        has_more = consulta.json()['has_more']
+        next_cursor = consulta.json()['next_cursor']
+        for resultado in resultados:
+            nf = resultado['properties']['NF']['rich_text'][0]['text']['content']
+            id_pagina = resultado['id']
+            pares.append((nf.removeprefix("000"), id_pagina))
+            if braspress:
+                rastreamento(nf, id_pagina)
+    return pares
+
+def insere_comprovante(id_pagina, link_comprovante, source=data_source_id):
+    url = f"https://api.notion.com/v1/pages/{id_pagina}"
+
+    payload = {
+        "properties":{
+            "COMPROVANTE ENTREGA":{
+                "url":link_comprovante
+            }
+        }
+    }
+
+    headers = {
+                "Notion-Version": "2026-03-11",
+                "Authorization": f"Bearer {token}",
+            }
+    atualizados = requests.patch(url, headers=headers, json=payload)
+    return atualizados
+
+def cria_bloco_expandido(page_id, linhas):
+    url = f'https://api.notion.com/v1/blocks/{page_id}/children'
+    headers = {
+        "Notion-Version": "2026-03-11",
+        "Authorization": f"Bearer {token}",
+    }
+
+    children = []
+    for linha in linhas: 
+        children.append({"bulleted_list_item":{"rich_text":[{"text":{"content":linha}}]}})
+
+    calculo = divmod(len(children), 100)
+    if calculo[1]:
+        chamadas = calculo[0] + 1
+    else:
+        chamadas = calculo[0]
+    print("Quantidade de itens da fábrica: ", len(children))
+    j = 0
+    for i in range(chamadas):
+        inicio = j
+        print("Chamada: ",i)
+        falta = len(children) - j
+        if falta > 101:
+            fim = j + 100
+        else:
+            fim = j + falta
+        # for j in range(inicio, fim):
+        #     j += 1
+        children_part = children[inicio:fim]
+        j+=100
+        payload = {
+        "children":children_part,
+        "position":{
+            "type":"end"
+        }
+        }
+        conteudo = requests.patch(url, headers=headers, json=payload)
+        if conteudo.status_code == 400:
+            print("Erro ao criar pedido")
+            print(conteudo.json())
+            return conteudo
+        else:
+            print(f"Conteudo criado com sucesso")
+            # print(conteudo.json())
+        # return conteudo
 
 if __name__=="__main__":
     # rodar_atualização()

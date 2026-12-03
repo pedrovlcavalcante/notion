@@ -5,7 +5,7 @@ import base64
 import pandas as pd
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from notion import busca_cliente, cria_pedido, cria_cotacao, cria_bloco, equipe, cadastra_cliente, estados_brasil
+from notion import busca_cliente, cria_pedido, cria_cotacao, cria_bloco_expandido, equipe, cadastra_cliente, estados_brasil
 from datetime import datetime
 from pathlib import Path
 
@@ -286,7 +286,7 @@ class Pedido():
         self.page_id = pagina.json()["id"]
         cria_cotacao(self.numero, self.page_id, self.frete_tabelado)
         if self.itens_da_fabrica:
-            cria_bloco(self.page_id, self.itens_da_fabrica)
+            cria_bloco_expandido(self.page_id, self.itens_da_fabrica)
 
 class Cotacao():
     load_dotenv('credentials.env')

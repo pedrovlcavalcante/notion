@@ -31,7 +31,7 @@ def receber_webhook_notion():
     progresso = propriedades['PROGRESSO']['status']['name']
     msg = f"Pedido {pedido} foi pago"
     if progresso == 'PENDENTE FINANCEIRO':
-        enviar_mensagem("192.168.15.143", "PRINTER", "PRINTER", msg)
+        enviar_mensagem("DESKTOP-06INP66", "PRINTER", "PRINTER", msg)
         root = tk.Tk()
         root.withdraw()
         root.attributes('-topmost', 1)
